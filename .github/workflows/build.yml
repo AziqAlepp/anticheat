@@ -45,15 +45,35 @@ jobs:
         with:
           gradle-version: 8.7
 
-      - name: Build debug APK
+      - name: Tambah mirror Maven (elak ralat rangkaian)
+        run: |
+          mkdir -p ~/.gradle/init.d
+          cat > ~/.gradle/init.d/mirror.gradle <<'GRADLE'
+          gradle.beforeSettings { settings ->
+            settings.pluginManagement.repositories {
+              maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }
+            }
+          }
+          gradle.settingsEvaluated { settings ->
+            settings.dependencyResolutionManagement.repositories {
+              maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }
+            }
+          }
+          GRADLE
+
+      - name: Build debug APK (cuba semula sehingga 3 kali)
         working-directory: ${{ steps.locate.outputs.dir }}
         run: |
-          if [ -f ./gradlew ]; then
-            chmod +x ./gradlew
-            ./gradlew assembleDebug --no-daemon
-          else
-            gradle assembleDebug --no-daemon
-          fi
+          if [ -f ./gradlew ]; then chmod +x ./gradlew; CMD="./gradlew"; else CMD="gradle"; fi
+          for i in 1 2 3; do
+            echo "=== Percubaan $i ==="
+            if $CMD assembleDebug --no-daemon --refresh-dependencies; then
+              exit 0
+            fi
+            sleep 20
+          done
+          echo "::error::Build gagal selepas 3 percubaan"
+          exit 1
 
       - name: Kumpul APK
         run: |
