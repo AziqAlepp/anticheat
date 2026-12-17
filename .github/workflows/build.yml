@@ -1,0 +1,77 @@
+name: Build APK (auto-detect McScanner.zip)
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cari McScanner.zip / projek Gradle
+        id: locate
+        run: |
+          ZIP=$(find . -type f -iname 'McScanner.zip' -not -path './.git/*' | head -n1)
+          if [ -n "$ZIP" ]; then
+            echo "Jumpa zip: $ZIP"
+            mkdir -p /tmp/extracted
+            unzip -q -o "$ZIP" -d /tmp/extracted
+            SETTINGS=$(find /tmp/extracted -type f \( -name settings.gradle.kts -o -name settings.gradle \) | head -n1)
+          else
+            echo "Tiada zip, cari projek Gradle terus dalam repo"
+            SETTINGS=$(find . -type f \( -name settings.gradle.kts -o -name settings.gradle \) -not -path './.git/*' | head -n1)
+          fi
+
+          if [ -z "$SETTINGS" ]; then
+            echo "::error::Tak jumpa McScanner.zip atau settings.gradle(.kts) dalam repo"
+            exit 1
+          fi
+
+          DIR=$(cd "$(dirname "$SETTINGS")" && pwd)
+          echo "Folder projek: $DIR"
+          echo "dir=$DIR" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.7
+
+      - name: Build debug APK
+        working-directory: ${{ steps.locate.outputs.dir }}
+        run: |
+          if [ -f ./gradlew ]; then
+            chmod +x ./gradlew
+            ./gradlew assembleDebug --no-daemon
+          else
+            gradle assembleDebug --no-daemon
+          fi
+
+      - name: Kumpul APK
+        run: |
+          mkdir -p out
+          find "${{ steps.locate.outputs.dir }}" -path '*/build/outputs/apk/*' -name '*.apk' -exec cp {} out/ \;
+          ls -la out
+          test -n "$(ls -A out)" || { echo "::error::APK tak dijumpai"; exit 1; }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mc-scanner-apk
+          path: out/*.apk
+
+      - name: Release automatik (branch main/master sahaja)
+        if: github.ref_name == 'main' || github.ref_name == 'master'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: MC Scanner build ${{ github.run_number }}
+          files: out/*.apk
+          
